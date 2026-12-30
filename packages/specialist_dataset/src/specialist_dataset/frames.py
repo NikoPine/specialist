@@ -237,8 +237,15 @@ def decode_samples(video: LensVideo, samples: Int64Array) -> Iterator[tuple[int,
 
 
 def _luma(decoded: Any) -> np.ndarray:
-  """The full-resolution luma plane of a 4:2:0 frame, without a swscale conversion."""
+  """The full-resolution 8-bit luma plane of a 4:2:0 frame, without swscale."""
   plane = decoded.planes[0]
+  bits = int(decoded.format.components[0].bits)
+  if bits > 8:
+    dtype = np.uint16 if bits <= 16 else np.uint32
+    itemsize = np.dtype(dtype).itemsize
+    rows = np.frombuffer(plane, dtype=dtype).reshape(-1, plane.line_size // itemsize)
+    luma = rows[: int(decoded.height), : int(decoded.width)]
+    return np.ascontiguousarray((luma >> (bits - 8)).astype(np.uint8))
   rows = np.frombuffer(plane, dtype=np.uint8).reshape(-1, plane.line_size)
   return np.ascontiguousarray(rows[: int(decoded.height), : int(decoded.width)])
 

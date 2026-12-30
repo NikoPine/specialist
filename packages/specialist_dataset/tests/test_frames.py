@@ -1,7 +1,9 @@
 """Frame decoding out of a base recording's video stream."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import rerun as rr
 from rerun.chunk import Chunk
@@ -67,3 +69,14 @@ def test_a_lens_loads_once_until_released(tmp_path: Path) -> None:
   frames.release_videos()
   assert not list(tmp_path.glob("*.packets"))
   assert frames.lens_video(recording, "cam00", "front", tmp_path) is not first
+
+
+def test_luma_downshifts_high_bit_depth_planes() -> None:
+  plane = np.array([[0, 1023, 512, 0], [1023, 512, 0, 1023]], dtype="<u2")
+  decoded = SimpleNamespace(
+    planes=[plane],
+    format=SimpleNamespace(components=[SimpleNamespace(bits=10)]),
+    width=4,
+    height=2,
+  )
+  np.testing.assert_array_equal(frames._luma(decoded), plane >> 2)

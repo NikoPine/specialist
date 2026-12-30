@@ -91,8 +91,11 @@ def main(args: Args) -> None:
     for master, capture, insv, slot, offset, confidence in zip(
       args.input_insvs, captures, loaded, slots, offsets, confidences, strict=True
     ):
-      for lens, src in (("front", master), ("rear", capture.rear_path)):
-        mp4 = normalize_h264(src, Path(tmp) / f"{slot}_{lens}.mp4")
+      for lens, src, stream in (
+        ("front", master, capture.front_stream),
+        ("rear", capture.rear_path, capture.rear_stream),
+      ):
+        mp4 = normalize_h264(src, Path(tmp) / f"{slot}_{lens}.mp4", stream=stream)
         video_streams.append(
           video_chunks(mp4, schema.video(slot, lens), time_shift=-offset, window=window)
         )

@@ -4,6 +4,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
+import av
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -14,7 +15,15 @@ from specialist_dataset import schema
 from specialist.loader.audio_sync import resolve_ffmpeg
 
 
-def normalize_h264(src: Path, dst: Path) -> Path:
+_BSF_BY_CODEC = {"h264": "h264_metadata", "hevc": "hevc_metadata"}
+
+
+def _stream_codec(src: Path, stream: int) -> str:
+  with av.open(str(src)) as container:
+    return container.streams.video[stream].codec_context.name
+
+
+def normalize_h264(src: Path, dst: Path, stream: int = 0) -> Path:
   """Remux ``src``'s video stream into a clean MP4 at ``dst`` (stream copy)."""
   cmd = [
     resolve_ffmpeg(),
@@ -24,13 +33,16 @@ def normalize_h264(src: Path, dst: Path) -> Path:
     "-i",
     str(src),
     "-map",
-    "0:v:0",
+    f"0:v:{stream}",
     "-c",
     "copy",
-    "-bsf:v",
-    "h264_metadata",
-    str(dst),
   ]
+  # The SPS of some factory recordings is rejected by rerun's parser; the
+  # matching metadata bitstream filter rewrites it.
+  bsf = _BSF_BY_CODEC.get(_stream_codec(src, stream))
+  if bsf:
+    cmd += ["-bsf:v", bsf]
+  cmd.append(str(dst))
   result = subprocess.run(cmd, capture_output=True, text=True)
   if result.returncode != 0:
     raise RuntimeError(f"ffmpeg remux of {src} failed: {result.stderr.strip()}")
@@ -77,8 +89,6 @@ def _shift_chunk(
 
 def _container_metadata(mp4: Path) -> tuple[float, int]:
   """The frame period from the container's packet PTS, and its sync-sample count."""
-  import av
-
   pts: list[int] = []
   sync_samples = 0
   with av.open(str(mp4)) as container:

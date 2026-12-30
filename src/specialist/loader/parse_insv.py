@@ -29,7 +29,7 @@ class InsvData:
   ae_stats: dict[str, npt.NDArray[np.float64]]
 
 
-_PARSED_FIELDS = frozenset({"offset_v3", "gyro_calib"})
+_PARSED_FIELDS = frozenset({"offset_v3", "offset_v6", "gyro_calib"})
 _SUPERSEDED = frozenset(
   {
     "offset",
@@ -37,6 +37,7 @@ _SUPERSEDED = frozenset(
     "original_offset",
     "original_offset_v2",
     "original_offset_v3",
+    "original_offset_v6",
     "original_offset_3d",
     "rolling_shutter_time",
   }
@@ -52,6 +53,66 @@ _CONTAINER_DERIVED = frozenset(
   }
 )
 _ZERO_MEANS_UNSET = frozenset({"creation_time", "export_time"})
+
+
+def _rolling_shutter_readout(meta: dict[str, Any], default_meta: dict[str, Any]) -> float:
+  """Frame readout time in seconds. X3 states it in ``Lens.Data``; X4/X5/X6
+  drop that section and state ``rolling_shutter_time`` (ms) in the metadata."""
+  lens_data = meta.get("Lens", {}).get("Data")
+  if isinstance(lens_data, dict) and lens_data.get("frame_readout_time"):
+    return float(lens_data["frame_readout_time"]) * 1e-3
+  if default_meta.get("rolling_shutter_time"):
+    return float(default_meta["rolling_shutter_time"]) * 1e-3
+  raise ValueError("no frame readout time in metadata")
+
+
+def _factory_offset(default_meta: dict[str, Any]) -> npt.NDArray[np.float64]:
+  """The raw factory calibration array: ``offset_v3`` (40 floats, X3) or
+  ``offset_v6`` (56 floats, X4/X5/X6, whose ``offset_v3`` arrives empty)."""
+  for key in ("offset_v3", "offset_v6"):
+    value = default_meta.get(key)
+    if isinstance(value, (list, tuple)) and len(value) > 1:
+      return np.asarray(value, dtype=np.float64)
+  raise ValueError("no offset_v3/offset_v6 calibration in metadata")
+
+
+def _windowed_offset(arr: npt.NDArray[np.float64], crop: Any) -> npt.NDArray[np.float64]:
+  """Resolve a v6 array's sensor-window crop onto the picture's coverage.
+
+  The v6 string is measured on the sensor's window and the coded picture is a
+  crop of it (``window_crop_info``). The crop moves the principal point but
+  keeps the pixel pitch, so the focal only follows the window's scale; the
+  result is stated in the frame the picture covers, which is what
+  ``specialist_camera.rescale`` expects. Mirrors telemetry-parser's
+  ``WindowCrop.windowed``. X3's v3 strings are already stated on the coded
+  frame and pass through untouched.
+  """
+  if arr.shape != (56,) or not isinstance(crop, dict):
+    return arr
+  src_w, src_h = float(crop.get("src_width") or 0), float(crop.get("src_height") or 0)
+  dst_w, dst_h = float(crop.get("dst_width") or 0), float(crop.get("dst_height") or 0)
+  off_x, off_y = float(crop.get("crop_offset_x") or 0), float(crop.get("crop_offset_y") or 0)
+  if min(src_w, src_h, dst_w, dst_h) <= 0:
+    return arr
+  block, n_dist = 27, 13
+  num = int(arr[0])
+  lens_w, lens_h = arr[1 + 11 + n_dist] / num, arr[1 + 11 + n_dist + 1]
+  if lens_w * src_h != lens_h * src_w:
+    return arr
+  scale = src_w / lens_w
+  out = arr.copy()
+  for i in range(num):
+    b = 1 + i * block
+    cx, cy = out[b + 3], out[b + 4]
+    out[b + 1] *= scale
+    out[b + 2] *= scale
+    out[b + 3] = (
+      scale * (cx + 0.5) - 0.5 - (src_w - dst_w) * 0.5 - off_x - lens_w * i + dst_w * i
+    )
+    out[b + 4] = scale * (cy + 0.5) - 0.5 - (src_h - dst_h) * 0.5 - off_y
+    out[b + 11 + n_dist] = dst_w * num
+    out[b + 12 + n_dist] = dst_h
+  return out
 
 
 def capture_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -100,7 +161,6 @@ def load_insv(path: Path) -> InsvData:
   gyro = np.array([s["gyro"] for s in imu_samples], dtype=np.float64)
   accel = np.array([s["accl"] for s in imu_samples], dtype=np.float64)
 
-  lens = meta["Lens"]["Data"]
   default_meta = meta["Default"]["Metadata"]
   exposure = meta.get("Exposure", {}).get("Data", [])
   expo_t = np.array([e["t"] for e in exposure], dtype=np.float64)
@@ -125,10 +185,13 @@ def load_insv(path: Path) -> InsvData:
     imu_timestamps=ts,
     gyro=np.radians(gyro),
     accel=accel,
-    rolling_shutter_readout=float(lens["frame_readout_time"]) * 1e-3,
-    offset_v3=np.asarray(default_meta["offset_v3"], dtype=np.float64),
+    rolling_shutter_readout=_rolling_shutter_readout(meta, default_meta),
+    offset_v3=_windowed_offset(
+      _factory_offset(default_meta), default_meta.get("window_crop_info")
+    ),
     gyro_calib_numbers=np.asarray(
-      default_meta.get("gyro_calib", {}).get("numbers", [0.0] * 6), dtype=np.float64
+      (default_meta.get("gyro_calib") or {}).get("numbers", [0.0] * 6),
+      dtype=np.float64,
     ),
     capture=capture_metadata(default_meta),
     exposure_timestamps=expo_t[expo_order],

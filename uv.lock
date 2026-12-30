@@ -1409,7 +1409,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.11" },
     { name = "specialist-camera", editable = "packages/specialist_camera" },
     { name = "specialist-dataset", editable = "packages/specialist_dataset" },
-    { name = "specialist-description", git = "ssh://git@github.com/specialist-ai/specialist_description.git?branch=main" },
+    { name = "specialist-description", git = "https://github.com/specialist-ai/specialist_description.git?branch=main" },
     { name = "telemetry-parser", specifier = ">=0.4" },
     { name = "tyro", specifier = ">=0.9" },
 ]
@@ -1467,7 +1467,7 @@ requires-dist = [
 [[package]]
 name = "specialist-description"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/specialist-ai/specialist_description.git?branch=main#9b1ab66fad576120b0b5035fb78b51c51df59420" }
+source = { git = "https://github.com/specialist-ai/specialist_description.git?branch=main#56985a8b32018929b07f337bb0a5602e9b8d6f7a" }
 
 [[package]]
 name = "sphinx"

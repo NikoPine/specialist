@@ -58,7 +58,7 @@ members = ["packages/*"]
 default-groups = ["dev", "gpu"]
 
 [tool.uv.sources]
-specialist-description = { git = "ssh://git@github.com/specialist-ai/specialist_description.git", branch = "main" }
+specialist-description = { git = "https://github.com/specialist-ai/specialist_description.git", branch = "main" }
 specialist-camera = { workspace = true }
 specialist-dataset = { workspace = true }
 # CUDA 12.9 builds: Blackwell (sm_120) kernels on the CUDA 12 toolkit cuDSS pins.

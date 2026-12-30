@@ -1,4 +1,4 @@
-"""Frame times and H.264 frame decoding for a base recording's lens videos."""
+"""Frame times and H.264/H.265 frame decoding for a base recording's lens videos."""
 
 import itertools
 import os
@@ -32,6 +32,16 @@ _DECODE_THREADS = 16
 
 _SAMPLE = "VideoStream:sample"
 _SYNC = "VideoStream:is_keyframe"
+_CODEC = "VideoStream:codec"
+
+# Rerun stores the codec as its WebCodecs fourcc (big-endian UInt32).
+_AV_CODEC_BY_FOURCC = {
+  0x61766331: "h264",  # avc1
+  0x68657631: "hevc",  # hev1
+  0x61763031: "av1",  # av01
+  0x76703038: "vp8",  # vp08
+  0x76703039: "vp9",  # vp09
+}
 
 
 def _column(entity: str, component: str) -> datafusion.Expr:
@@ -98,6 +108,17 @@ class LensVideo:
   def __init__(self, recording: Recording, slot: str, lens: str, stage: Path) -> None:
     self.entity = schema.video(slot, lens)
     self.path = stage / f"{slot}_{lens}.packets"
+    fourcc = recording.row(self.entity).get(_CODEC)
+    if fourcc is None:
+      # Hand-built/synthetic streams may omit the static codec; keep the old default.
+      self.codec = "h264"
+    else:
+      try:
+        self.codec = _AV_CODEC_BY_FOURCC[int(fourcc)]
+      except KeyError as exc:
+        raise RuntimeError(
+          f"{self.entity}: unsupported video codec fourcc {fourcc!r}"
+        ) from exc
     samples = _samples(recording, self.entity).select(
       _index(),
       _column(self.entity, _SAMPLE),
@@ -183,7 +204,7 @@ def decode_samples(video: LensVideo, samples: Int64Array) -> Iterator[tuple[int,
 
   wanted = {int(s) for s in samples}
   first, last = video.decode_start(int(samples[0])), int(samples[-1])
-  context = av.CodecContext.create("h264", "r")
+  context = av.CodecContext.create(video.codec, "r")
   context.thread_count = _DECODE_THREADS
   context.thread_type = "FRAME"
   packets = itertools.chain(

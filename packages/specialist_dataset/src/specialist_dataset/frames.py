@@ -108,16 +108,21 @@ class LensVideo:
   def __init__(self, recording: Recording, slot: str, lens: str, stage: Path) -> None:
     self.entity = schema.video(slot, lens)
     self.path = stage / f"{slot}_{lens}.packets"
-    fourcc = recording.row(self.entity).get(_CODEC)
-    if fourcc is None:
+    raw_codec = recording.row(self.entity).get(_CODEC)
+    if raw_codec is None:
       # Hand-built/synthetic streams may omit the static codec; keep the old default.
       self.codec = "h264"
     else:
+      # Row values arrive as component lists (e.g. ``[0x68657631]``).
+      values = np.asarray(raw_codec, dtype=np.uint32).reshape(-1)
+      if not values.size:
+        raise RuntimeError(f"{self.entity}: empty static video codec")
+      fourcc = int(values[0])
       try:
-        self.codec = _AV_CODEC_BY_FOURCC[int(fourcc)]
+        self.codec = _AV_CODEC_BY_FOURCC[fourcc]
       except KeyError as exc:
         raise RuntimeError(
-          f"{self.entity}: unsupported video codec fourcc {fourcc!r}"
+          f"{self.entity}: unsupported video codec fourcc {fourcc:#x}"
         ) from exc
     samples = _samples(recording, self.entity).select(
       _index(),
